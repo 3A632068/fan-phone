@@ -2,8 +2,30 @@
 const D = window.PHONE_DATA;
 const screen = document.getElementById('screen');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const el = html => { const t = document.createElement('div'); t.innerHTML = html.trim(); return t.removeChild(t.firstElementChild); };   // 不用 <template>：iPhone 上里面的图片可能不会载入
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------- 图片 ----------
+ * 画面上用小图（img/thumb/，由 make_thumbs.py 产生），点开看大图才用原图。
+ * data-src 的图滑到附近才载入；载入失败会自动重试，最后改用原图。 */
+const thumb = src => /^img\/(?!thumb\/)/.test(src) ? src.replace(/^img\//, 'img/thumb/').replace(/\.(jpg|png)$/, '.webp') : src;
+const picSrc = src => `src="${thumb(src)}" data-full="${src}"`;        // 马上载入
+const lazyPic = src => `data-src="${thumb(src)}" data-full="${src}"`;   // 滑到附近才载入
+const showPic = img => { img.src = img.dataset.src; img.removeAttribute('data-src'); };
+const picWatcher = window.IntersectionObserver && new IntersectionObserver(list => list.forEach(e => {
+  if (e.isIntersecting) { picWatcher.unobserve(e.target); if (e.target.dataset.src) showPic(e.target); }
+}), { rootMargin: '400px' });
+new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
+  if (n.querySelectorAll) [n, ...n.querySelectorAll('img[data-src]')].forEach(i => { if (i.matches('img[data-src]')) picWatcher ? picWatcher.observe(i) : showPic(i); });
+}))).observe(document.querySelector('.phone'), { childList: true, subtree: true });
+document.addEventListener('error', e => {
+  const i = e.target;
+  if (i.tagName !== 'IMG' || !i.dataset.full) return;
+  const n = +(i.dataset.retry || 0) + 1;
+  if (n > 4) return;
+  i.dataset.retry = n;
+  setTimeout(() => { i.src = `${n % 2 ? thumb(i.dataset.full) : i.dataset.full}?r=${n}`; }, n * 1000);
+}, true);
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
 /* ---------- 状态 ---------- */
@@ -320,7 +342,7 @@ SCREENS.wechat = () => {
     const last = msgs[msgs.length - 1] || {};
     const lastAt = [...log].reverse().find(m => m.at);
     const timeTxt = lastAt ? fmtList(lastAt.at) : '';
-    const row = el(`<button class="chat-row"><img src="${c.avatar}"><div class="mid"><b>${esc(c.name)}</b><p>${last.name ? esc(last.name) + '：' : ''}${esc(lastText(last).replace(/\n/g, ' '))}</p></div>
+    const row = el(`<button class="chat-row"><img ${picSrc(c.avatar)}><div class="mid"><b>${esc(c.name)}</b><p>${last.name ? esc(last.name) + '：' : ''}${esc(lastText(last).replace(/\n/g, ' '))}</p></div>
       <div class="rt">${esc(timeTxt)}${unread ? `<span class="badge dot">${unread}</span>` : ''}</div></button>`);
     row.onclick = () => go('chat', { id: c.id });
     body.appendChild(row);
@@ -332,8 +354,8 @@ function msgNode(m, chat) {
   if (m.time) return el(`<div class="sys">${esc(m.time)}</div>`);
   const me = m.from === 'me';
   const av = m.avatar || (me ? D.ownerAvatar : chat.memberAvatar || chat.avatar);
-  const content = m.card ? `<img class="card" src="${m.card}">` : m.img ? `<img class="pic" src="${m.img}">` : `<div class="bubble">${esc(m.text)}</div>`;
-  const node = el(`<div class="msg ${me ? 'me' : ''}"><img class="av" src="${av}"><div class="col">${!me && m.name ? `<span class="nm">${esc(m.name)}</span>` : ''}${content}</div></div>`);
+  const content = m.card ? `<img class="card" ${picSrc(m.card)}>` : m.img ? `<img class="pic" ${picSrc(m.img)}>` : `<div class="bubble">${esc(m.text)}</div>`;
+  const node = el(`<div class="msg ${me ? 'me' : ''}"><img class="av" ${picSrc(av)}><div class="col">${!me && m.name ? `<span class="nm">${esc(m.name)}</span>` : ''}${content}</div></div>`);
   const pic = node.querySelector('.pic');
   if (pic) pic.onclick = () => openViewer([{ src: m.img, caption: '' }], 0);
   return node;
@@ -437,7 +459,7 @@ const linkAt = s => esc(s).replace(/@[\w\u4e00-\u9fa5-]+/g, '<span class="at">$&
 function imgGrid(images, cls = '') {
   if (!images || !images.length) return '';
   const n = images.length === 1 ? 'one' : images.length === 2 || images.length === 4 ? 'two' : 'three';
-  return `<div class="wb-imgs ${n} ${cls}">${images.slice(0, 9).map((src, i) => i === 8 && images.length > 9 ? `<span class="more" data-n="+${images.length - 9}"><img loading="lazy" src="${src}" data-i="8"></span>` : `<img loading="lazy" src="${src}" data-i="${i}">`).join('')}</div>`;
+  return `<div class="wb-imgs ${n} ${cls}">${images.slice(0, 9).map((src, i) => i === 8 && images.length > 9 ? `<span class="more" data-n="+${images.length - 9}"><img ${lazyPic(src)} data-i="8"></span>` : `<img ${lazyPic(src)} data-i="${i}">`).join('')}</div>`;
 }
 function bindImgs(node, images) {
   node.querySelectorAll('.wb-imgs img').forEach(img => img.onclick = e => {
@@ -462,9 +484,9 @@ function postNode(p, idx, detail, onProfile) {
   const liked = !!state.liked[idx];
   const node = el(`<div class="wb-post">
     ${onProfile && p.pinned ? '<div class="wb-pin">置顶</div>' : ''}
-    <div class="wb-head"><img loading="lazy" src="${a.avatar}"><div><b>${esc(a.name)}${a.verified ? ' <span class="v">V</span>' : ''}</b><small>${esc(fmtWb(p))}${p.from ? ' 来自 ' + esc(p.from) : ''}</small>${p.topic ? `<small class="topic">${esc(p.topic)}</small>` : ''}</div></div>
+    <div class="wb-head"><img ${lazyPic(a.avatar)}><div><b>${esc(a.name)}${a.verified ? ' <span class="v">V</span>' : ''}</b><small>${esc(fmtWb(p))}${p.from ? ' 来自 ' + esc(p.from) : ''}</small>${p.topic ? `<small class="topic">${esc(p.topic)}</small>` : ''}</div></div>
     <div class="wb-text">${linkAt(p.text)}</div>
-    ${p.video ? `<div class="wb-video"><img loading="lazy" src="${p.images[0]}"><i>▶</i><span>${esc(p.video)}</span></div>` : imgGrid(p.images)}
+    ${p.video ? `<div class="wb-video"><img ${lazyPic(p.images[0])}><i>▶</i><span>${esc(p.video)}</span></div>` : imgGrid(p.images)}
     ${p.repost ? `<div class="wb-repost"><div class="wb-text"><span class="at">@${esc(p.repost.name)}</span>：${esc(p.repost.text)}</div>${imgGrid(p.repost.images)}</div>` : ''}
     <div class="wb-acts"><span>↗ ${p.reposts ? fmtNum(p.reposts) : '转发'}</span><span>💬 ${commentCount(p) ? fmtNum(commentCount(p)) : '评论'}</span>
       <button class="like ${liked ? 'on' : ''}">${liked ? '❤️' : '🤍'} ${(p.likes || liked) ? fmtNum((p.likes || 0) + (liked ? 1 : 0)) : '赞'}</button></div></div>`);
@@ -499,7 +521,7 @@ SCREENS.weibo = () => {
       const pr = W.profile;
       const mine = feedNow().filter(([p]) => p.author === 'me');
       body.appendChild(el(`<div class="wb-profile"><div class="banner" style="background-image:url('${pr.banner}')"></div>
-        <img class="pav" src="${D.ownerAvatar}"><h3>${esc(pr.name)}</h3><p>${esc(pr.bio)}</p>
+        <img class="pav" ${picSrc(D.ownerAvatar)}><h3>${esc(pr.name)}</h3><p>${esc(pr.bio)}</p>
         <div class="stat"><span><b>${pr.following}</b> 关注</span><span><b>${pr.followers}</b> 粉丝</span><span><b>${mine.length}</b> 微博</span></div></div>`));
       mine.forEach(([p, i]) => body.appendChild(postNode(p, i)));
     }
@@ -525,7 +547,7 @@ SCREENS.weiboUser = ({ id }) => {
   const u = W.users[id];
   const { v, body } = page('weibo', u.name);
   body.appendChild(el(`<div class="wb-profile wb-user"><div class="banner" style="background-image:url('${u.banner}')"></div>
-    <img class="pav" src="${u.avatar}"><h3>${esc(u.name)}${u.verified ? ' <span class="v">V</span>' : ''}</h3><p>${esc(u.bio)}</p>
+    <img class="pav" ${picSrc(u.avatar)}><h3>${esc(u.name)}${u.verified ? ' <span class="v">V</span>' : ''}</h3><p>${esc(u.bio)}</p>
     <div class="stat"><span><b>${esc(u.following)}</b> 关注</span><span><b>${esc(u.followers)}</b> 粉丝</span><span><b>${esc(u.posts)}</b> 微博</span></div></div>`));
   const list = feedNow().filter(([p]) => p.author === id);
   [...list.filter(([p]) => p.pinned), ...list.filter(([p]) => !p.pinned)].forEach(([p, i]) => body.appendChild(postNode(p, i, false, true)));
@@ -561,7 +583,7 @@ SCREENS.pocket = () => {
   PK.rooms.forEach(r => {
     const log = pkLog(r), last = log[log.length - 1], n = pkUnread(r);
     const txt = last ? `${PK.members[last.from].name}：${last.img ? '[图片]' : last.text}` : '还没有消息';
-    const row = el(`<button class="pk-row"><img src="${PK.members[r.id].avatar}"><div class="mid"><b>${esc(r.name)}</b><small>${esc(r.team)}</small><p>${esc(txt)}</p></div>
+    const row = el(`<button class="pk-row"><img ${picSrc(PK.members[r.id].avatar)}><div class="mid"><b>${esc(r.name)}</b><small>${esc(r.team)}</small><p>${esc(txt)}</p></div>
       <div class="rt"><span>${last ? esc(pkTime(last, true)) : ''}</span>${n ? `<i>${n > 99 ? '99+' : n}</i>` : ''}</div></button>`);
     row.onclick = () => go('pocketRoom', { id: r.id });
     body.appendChild(row);
@@ -582,10 +604,10 @@ SCREENS.pocketRoom = ({ id }) => {
     const t = parseAt(m.at), who = PK.members[m.from];
     if (!prev || t - prev >= 5 * 60e3) body.appendChild(el(`<div class="pk-time"><span>${esc(pkTime(m))}</span></div>`));
     prev = t;
-    const content = m.img ? `<img class="pic" src="${m.img}">`
+    const content = m.img ? `<img class="pic" ${picSrc(m.img)}>`
       : m.quote ? `<div class="pk-quote">${esc(m.text)}<p><small>粉丝</small>${esc(m.quote)}</p></div>`
       : `<div class="pk-bubble ${who.bubble}">${esc(m.text)}</div>`;
-    const node = el(`<div class="pk-msg"><img class="av" src="${who.avatar}"><div class="col"><span class="nm">${esc(who.name)}<i style="background:${who.tagColor}">${esc(who.tag)}</i></span>${content}</div></div>`);
+    const node = el(`<div class="pk-msg"><img class="av" ${picSrc(who.avatar)}><div class="col"><span class="nm">${esc(who.name)}<i style="background:${who.tagColor}">${esc(who.tag)}</i></span>${content}</div></div>`);
     if (m.img) node.querySelector('.pic').onclick = () => openViewer([{ src: m.img }], 0);
     body.appendChild(node);
   });
@@ -609,7 +631,7 @@ SCREENS.douyin = () => {
   if (!list.length) { body.appendChild(el('<div class="empty">还没有收藏的视频</div>')); return v; }
   const grid = el('<div class="dy-grid"></div>');
   list.forEach(x => {
-    const b = el(`<button><img loading="lazy" src="${x.cover}">${story.dySeen.includes(x.id) ? '' : '<i>新</i>'}<span>▷ ${esc(x.length)}</span></button>`);
+    const b = el(`<button><img ${lazyPic(x.cover)}>${story.dySeen.includes(x.id) ? '' : '<i>新</i>'}<span>▷ ${esc(x.length)}</span></button>`);
     b.onclick = () => go('douyinVideo', { id: x.id });
     grid.appendChild(b);
   });
@@ -621,7 +643,7 @@ SCREENS.douyinVideo = ({ id }) => {
   const when = n === 0 ? '今天 ' + hm(d) : n === 1 ? '昨天 ' + hm(d) : `${d.getMonth() + 1}月${d.getDate()}日`;
   const v = el(`<div class="douyin dy-play" data-dark="0">
     <button class="dy-back">‹</button>
-    <div class="dy-stage"><button class="dy-cover"><img src="${x.cover}"><i>▶</i><span>点击播放</span>
+    <div class="dy-stage"><button class="dy-cover"><img ${picSrc(x.cover)}><i>▶</i><span>点击播放</span>
       <div class="dy-info"><b>@${esc(x.author)}</b><small> · ${esc(when)}</small><p>${esc(x.text)}</p></div></button></div></div>`);
   v.querySelector('.dy-back').onclick = back;
   const stage = v.querySelector('.dy-stage');
@@ -646,7 +668,10 @@ function openViewer(list, i) {
     <div class="vimg"><img><div class="nav l"></div><div class="nav r"></div></div><div class="cap"></div></div>`);
   const paint = () => {
     const p = list[i];
-    vw.querySelector('img').src = p.src;
+    const img = vw.querySelector('img'), big = new Image();   // 先放小图，原图下载好再换上
+    img.src = thumb(p.src);
+    big.onload = () => { if (list[i] === p) img.src = p.src; };
+    big.src = p.src;
     vw.querySelector('.when').textContent = list.length > 1 ? `${p.date ? p.date + '　' : ''}${i + 1} / ${list.length}` : (p.date || '');
     vw.querySelector('.cap').textContent = p.caption || '';
   };
@@ -668,7 +693,7 @@ SCREENS.photos = () => {
   const paint = () => {
     const list = photos.filter(p => state.albumFilter === '全部' || p.album === state.albumFilter);
     grid.innerHTML = '';
-    list.forEach((p, i) => { const img = el(`<img loading="lazy" src="${p.src}">`); img.onclick = () => openViewer(list, i); grid.appendChild(img); });
+    list.forEach((p, i) => { const img = el(`<img ${lazyPic(p.src)}>`); img.onclick = () => openViewer(list, i); grid.appendChild(img); });
     chips.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.textContent === state.albumFilter));
   };
   chips.onclick = e => { if (e.target.tagName === 'BUTTON') { state.albumFilter = e.target.textContent; paint(); } };
