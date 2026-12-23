@@ -170,7 +170,7 @@ function storyBanner() {
 const storyChat = () => D.chats.find(c => c.id === D.storyChat);
 function showEnding() {
   const e = D.ending || { title: '完', text: '' };
-  const v = el(`<div class="chapter ending"><b>${esc(e.title)}</b><span>${esc(e.text)}</span><button data-a="stay">继续逛手机</button><button data-a="again">重新开始</button></div>`);
+  const v = el(`<div class="chapter ending"><b>${esc(e.title)}</b>${e.text ? `<span>${esc(e.text)}</span>` : ''}<button data-a="stay">继续逛手机</button><button data-a="again">重新开始</button></div>`);
   v.onclick = ev => { const a = ev.target.dataset.a; if (a === 'stay') v.remove(); if (a === 'again') restart(); };
   document.querySelector('.phone').appendChild(v);
 }
