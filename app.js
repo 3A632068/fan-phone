@@ -7,25 +7,36 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------- 图片 ----------
  * 画面上用小图（img/thumb/，由 make_thumbs.py 产生），点开看大图才用原图。
- * data-src 的图滑到附近才载入；载入失败会自动重试，最后改用原图。 */
+ * data-src 的图滑到附近才载入；载入失败、或 12 秒还没载完（网络卡住时不会报错）都会自动重试。 */
 const thumb = src => /^img\/(?!thumb\/)/.test(src) ? src.replace(/^img\//, 'img/thumb/').replace(/\.(jpg|png|anim\.webp)$/, '.webp') : src;
 const picSrc = src => `src="${thumb(src)}" data-full="${src}"`;        // 马上载入
 const lazyPic = src => `data-src="${thumb(src)}" data-full="${src}"`;   // 滑到附近才载入
-const showPic = img => { img.src = img.dataset.src; img.removeAttribute('data-src'); };
+const showPic = img => { img.src = img.dataset.src; img.removeAttribute('data-src'); watchPic(img); };
 const picWatcher = window.IntersectionObserver && new IntersectionObserver(list => list.forEach(e => {
   if (e.isIntersecting) { picWatcher.unobserve(e.target); if (e.target.dataset.src) showPic(e.target); }
 }), { rootMargin: '400px' });
 new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
   if (n.querySelectorAll) [n, ...n.querySelectorAll('img[data-src]')].forEach(i => { if (i.matches('img[data-src]')) picWatcher ? picWatcher.observe(i) : showPic(i); });
+  if (n.querySelectorAll) [n, ...n.querySelectorAll('img[data-full]')].forEach(i => { if (i.matches('img[data-full]') && !i.dataset.src) watchPic(i); });
 }))).observe(document.querySelector('.phone'), { childList: true, subtree: true });
-document.addEventListener('error', e => {
-  const i = e.target;
-  if (i.tagName !== 'IMG' || !i.dataset.full) return;
+const picOk = i => i.complete && i.naturalWidth > 0;
+const picTimer = new WeakMap();
+function watchPic(i) {
+  clearTimeout(picTimer.get(i));
+  if (!picOk(i)) picTimer.set(i, setTimeout(() => { if (i.isConnected && !picOk(i)) retryPic(i, true); }, 12000));
+}
+function retryPic(i, stuck) {   // stuck：卡住而不是失败，只重试小图
   const n = +(i.dataset.retry || 0) + 1;
   if (n > 4) return;
   i.dataset.retry = n;
-  setTimeout(() => { i.src = `${n % 2 ? thumb(i.dataset.full) : i.dataset.full}?r=${n}`; }, n * 1000);
-}, true);
+  clearTimeout(picTimer.get(i));
+  picTimer.set(i, setTimeout(() => {
+    i.src = `${stuck || n % 2 ? thumb(i.dataset.full) : i.dataset.full}?r=${Date.now()}`;
+    watchPic(i);
+  }, stuck ? 0 : n * 1000));
+}
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG' && e.target.dataset.full) retryPic(e.target); }, true);
+document.addEventListener('load', e => { if (e.target.tagName === 'IMG' && e.target.dataset.full) { clearTimeout(picTimer.get(e.target)); e.target.classList.add('ok'); } }, true);
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
 
 /* ---------- 状态 ---------- */
@@ -263,7 +274,7 @@ function playClip() {
 const storyChat = () => D.chats.find(c => c.id === chatIdOf(curThread()));   // 现在这一段的聊天对象
 async function showEnding() {
   const e = D.ending, phone = document.querySelector('.phone');
-  const lines = D.notes.find(n => n.title === e.list).versions.filter(x => isOut(x.at)).pop().body.split('\n');
+  const lines = D.notes.find(n => n.title === e.list).versions.filter(x => isOut(x.at)).pop().body.split('\n').filter(l => !e.skip.includes(l.slice(1).trim()));
   const v = el(`<div class="chapter ending"><div class="end-list"><b>${esc(e.list)}</b>${lines.map(l => `<p><i>□</i><span>${esc(l.slice(1).trim())}</span></p>`).join('')}<p class="wish"><i>□</i><span></span></p></div></div>`);
   phone.appendChild(v);
   let hurry = false;   // 点一下可以跳过动画
@@ -479,7 +490,10 @@ function msgNode(m, chat) {
   const content = m.card ? `<img class="card" ${picSrc(m.card)}>` : m.img ? `<img class="pic" ${picSrc(m.img)}>` : `<div class="bubble">${esc(m.text)}</div>`;
   const node = el(`<div class="msg ${me ? 'me' : ''}"><img class="av" ${picSrc(av)}><div class="col">${!me && m.name ? `<span class="nm">${esc(m.name)}</span>` : ''}${content}</div></div>`);
   const pic = node.querySelector('.pic');
-  if (pic) pic.onclick = () => openViewer([{ src: m.img, caption: '' }], 0);
+  if (pic) pic.onclick = () => {
+    if (picOk(pic)) return openViewer([{ src: m.img, caption: '' }], 0);
+    pic.dataset.retry = 0; retryPic(pic, true);   // 还没载出来：点一下重新载入
+  };
   return node;
 }
 

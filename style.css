@@ -105,6 +105,7 @@ button { font: inherit; border: none; background: none; cursor: pointer; color: 
 .bubble { background: #fff; padding: 9px 12px; border-radius: 6px; font-size: 15px; line-height: 1.45; word-break: break-word; white-space: pre-wrap; }
 .msg.me .bubble { background: #95ec69; }
 .msg .pic { max-width: 150px; border-radius: 6px; cursor: zoom-in; }
+.msg .pic:not(.ok) { width: 150px; height: 150px; background: #dcdcdc; }   /* 还没载出来：先占位 */
 .msg .card { width: 200px; border-radius: 6px; display: block; }
 .sys { align-self: center; font-size: 11px; color: #999; }
 .typing { align-self: flex-start; margin-left: 46px; font-size: 13px; color: #888; }
